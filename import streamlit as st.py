@@ -5,6 +5,9 @@ import contextlib
 import json
 import os
 import hashlib
+import re
+import secrets
+import string
 
 # Set page layout and title
 st.set_page_config(page_title="Python Helper", page_icon="🐍", layout="wide")
@@ -12,10 +15,43 @@ st.set_page_config(page_title="Python Helper", page_icon="🐍", layout="wide")
 DATA_FILE = "user_progress.json"
 
 # ---------------------------------------------------------
-# HELPER FUNCTIONS FOR LOGIN & PROGRESS SAVING
+# HELPER FUNCTIONS FOR VALIDATION, LOGIN & PROGRESS SAVING
 # ---------------------------------------------------------
 def hash_password(password):
     return hashlib.sha256(password.encode()).hexdigest()
+
+def is_valid_gmail(email):
+    pattern = r"^[a-zA-Z0-9._%+-]+@gmail\.com$"
+    return bool(re.match(pattern, email.strip().lower()))
+
+def check_password_strength(password):
+    weak_passwords = {
+        "password", "12345678", "123456789", "qwerty123",
+        "admin123", "welcome1", "python123", "iloveyou", "pass@123"
+    }
+    errors = []
+    if len(password) < 8:
+        errors.append("At least 8 characters long")
+    if not re.search(r"[A-Z]", password):
+        errors.append("At least one uppercase letter (A–Z)")
+    if not re.search(r"[a-z]", password):
+        errors.append("At least one lowercase letter (a–z)")
+    if not re.search(r"\d", password):
+        errors.append("At least one number (0–9)")
+    if not re.search(r"[!@#$%^&*(),.?\":{}|<>_\-+=/\\[\]~`]", password):
+        errors.append("At least one special character (!@#$%^&*)")
+    if password.lower() in weak_passwords:
+        errors.append("Cannot be a common or easily guessed password")
+    return errors
+
+def suggest_strong_password():
+    words = ["Py", "Code", "Data", "Logic", "Loop", "Num", "Algo", "Byte"]
+    specials = "!@#$%&*"
+    part1 = secrets.choice(words)
+    part2 = secrets.choice(words).lower()
+    digits = "".join(secrets.choice(string.digits) for _ in range(3))
+    sym = secrets.choice(specials)
+    return f"{part1}{sym}{part2}{digits}"
 
 def load_data():
     if not os.path.exists(DATA_FILE):
@@ -31,29 +67,33 @@ def save_data(data):
         json.dump(data, f, indent=4)
 
 def mark_topic_completed(topic_id):
-    user = st.session_state.get("username")
-    if user:
+    email = st.session_state.get("user_email")
+    if email:
         data = load_data()
-        if user in data:
-            if topic_id not in data[user]["completed_topics"]:
-                data[user]["completed_topics"].append(topic_id)
+        if email in data:
+            if topic_id not in data[email]["completed_topics"]:
+                data[email]["completed_topics"].append(topic_id)
                 save_data(data)
 
 def save_quiz_score(score, total):
-    user = st.session_state.get("username")
-    if user:
+    email = st.session_state.get("user_email")
+    if email:
         data = load_data()
-        if user in data:
-            if score > data[user].get("best_quiz_score", 0):
-                data[user]["best_quiz_score"] = score
-            data[user]["quiz_total"] = total
+        if email in data:
+            if score > data[email].get("best_quiz_score", 0):
+                data[email]["best_quiz_score"] = score
+            data[email]["quiz_total"] = total
             save_data(data)
 
 # Initialize session state
 if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
+if "user_email" not in st.session_state:
+    st.session_state.user_email = ""
 if "username" not in st.session_state:
     st.session_state.username = ""
+if "suggested_pw" not in st.session_state:
+    st.session_state.suggested_pw = suggest_strong_password()
 
 # ---------------------------------------------------------
 # LOGIN / SIGN UP SCREEN
@@ -61,52 +101,82 @@ if "username" not in st.session_state:
 if not st.session_state.logged_in:
     st.title("🐍 Python Study Companion & Coding Lab")
     st.subheader("🔐 Student Login & Progress Tracker")
-    st.write("Log in or create an account to save your coding practice and quiz scores.")
+    st.write("Sign in with your **@gmail.com** account to save your coding progress and quiz scores.")
 
     tab_login, tab_register = st.tabs(["Login", "Create Account"])
 
     with tab_login:
-        login_user = st.text_input("Username", key="login_user")
+        login_email = st.text_input("Gmail Address", placeholder="yourname@gmail.com", key="login_email").strip().lower()
         login_pass = st.text_input("Password", type="password", key="login_pass")
         if st.button("Login"):
             data = load_data()
-            if login_user in data and data[login_user]["password"] == hash_password(login_pass):
+            if not is_valid_gmail(login_email):
+                st.error("Please enter a valid @gmail.com address.")
+            elif login_email in data and data[login_email]["password"] == hash_password(login_pass):
                 st.session_state.logged_in = True
-                st.session_state.username = login_user
+                st.session_state.user_email = login_email
+                st.session_state.username = data[login_email]["username"]
                 st.rerun()
             else:
-                st.error("Invalid username or password.")
+                st.error("Invalid Gmail address or password.")
 
     with tab_register:
-        new_user = st.text_input("Choose a Username", key="reg_user")
-        new_pass = st.text_input("Choose a Password", type="password", key="reg_pass")
+        new_name = st.text_input("Username (Your Display Name)", placeholder="e.g., Ibakordor", key="reg_name").strip()
+        new_email = st.text_input("Gmail Account (Only @gmail.com allowed)", placeholder="yourname@gmail.com", key="reg_email").strip().lower()
+        new_pass = st.text_input("Create Strong Password", type="password", key="reg_pass")
         confirm_pass = st.text_input("Confirm Password", type="password", key="reg_confirm")
+
+        # Strong Password Suggestion Box
+        col_sug1, col_sug2 = st.columns([3, 1])
+        with col_sug1:
+            st.info(f"💡 **Strong Password Suggestion:** `{st.session_state.suggested_pw}`")
+        with col_sug2:
+            if st.button("🔄 New Suggestion"):
+                st.session_state.suggested_pw = suggest_strong_password()
+                st.rerun()
+
+        st.caption(
+            "Password rules: Minimum **8 characters**, with at least **1 uppercase**, **1 lowercase**, "
+            "**1 number**, and **1 special character** (`!@#$%^&*`)."
+        )
+
         if st.button("Create Account"):
             data = load_data()
-            if not new_user.strip() or not new_pass:
-                st.warning("Username and password cannot be empty.")
-            elif new_user in data:
-                st.error("Username already exists. Please choose another.")
+            pw_errors = check_password_strength(new_pass)
+
+            if not new_name:
+                st.warning("Please enter your username.")
+            elif not is_valid_gmail(new_email):
+                st.error("Only valid **@gmail.com** accounts are accepted (e.g., `student@gmail.com`).")
+            elif new_email in data:
+                st.error("This Gmail account is already registered. Please log in instead.")
+            elif pw_errors:
+                st.error("Your password is too weak! Please include:\n- " + "\n- ".join(pw_errors))
             elif new_pass != confirm_pass:
                 st.error("Passwords do not match.")
             else:
-                data[new_user] = {
+                data[new_email] = {
+                    "username": new_name,
                     "password": hash_password(new_pass),
                     "completed_topics": [],
                     "best_quiz_score": 0,
                     "quiz_total": 10
                 }
                 save_data(data)
-                st.success("Account created! Switch to the Login tab to sign in.")
+                st.success(f"Account created for **{new_name}** (`{new_email}`)! Switch to the Login tab to sign in.")
 
     st.stop()
 
 # ---------------------------------------------------------
 # LOGGED-IN APPLICATION
 # ---------------------------------------------------------
+current_email = st.session_state.user_email
 current_user = st.session_state.username
 all_users_data = load_data()
-user_record = all_users_data.get(current_user, {"completed_topics": [], "best_quiz_score": 0, "quiz_total": 10})
+user_record = all_users_data.get(
+    current_email,
+    {"username": current_user, "completed_topics": [], "best_quiz_score": 0, "quiz_total": 10}
+)
 completed_list = user_record.get("completed_topics", [])
 TOTAL_TOPICS = 28
 
@@ -114,6 +184,7 @@ st.title("🐍 Python Study Companion & Coding Lab")
 
 # Sidebar User Profile & Progress Tracker
 st.sidebar.markdown(f"### 👤 Welcome, **{current_user}**!")
+st.sidebar.caption(f"📧 {current_email}")
 progress_pct = min(len(completed_list) / TOTAL_TOPICS, 1.0)
 st.sidebar.progress(progress_pct)
 st.sidebar.caption(f"Topics Practiced: **{len(completed_list)} / {TOTAL_TOPICS}**")
@@ -121,6 +192,7 @@ st.sidebar.caption(f"Best Quiz Score: **{user_record.get('best_quiz_score', 0)} 
 
 if st.sidebar.button("🚪 Logout"):
     st.session_state.logged_in = False
+    st.session_state.user_email = ""
     st.session_state.username = ""
     st.rerun()
 
